@@ -94,6 +94,21 @@ class CharTokenizer:
         return "".join([inverse_vocab[idx] for idx in indices])
 
 
+class _LazyGPT2Encoder:
+    """Build the GPT-2 tiktoken encoding on first use, not at import."""
+
+    def __init__(self) -> None:
+        self._encoding = None
+
+    def _loaded(self):
+        if self._encoding is None:
+            self._encoding = tiktoken.get_encoding("gpt2")
+        return self._encoding
+
+    def __getattr__(self, name: str):
+        return getattr(self._loaded(), name)
+
+
 class DatasetLoader:
     """
     A base class for loading datasets from an external source, tokenizing them
@@ -108,8 +123,8 @@ class DatasetLoader:
             disk
     """
 
-    #: The encoding function
-    encoder: Any = tiktoken.get_encoding("gpt2")
+    #: The encoding function. Constructed on first use.
+    encoder: Any = _LazyGPT2Encoder()
     # The name of the dataset
     dataset_name: Literal["openwebtext", "shakespeare", "shakespeare_char"]
 
@@ -304,16 +319,27 @@ class ShakespeareDatasetLoader(DatasetLoader):
     #: The URL to download the dataset from
     DATASET_URL: str = "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt"
 
+    def read_input_text(self) -> str:
+        """
+        Return the raw corpus, downloading it when ``input.txt`` is absent.
+
+        A failed response raises and leaves no file behind.
+
+        Raises:
+            requests.HTTPError: the download did not succeed
+        """
+        datafile = self.settings.output_dir / "input.txt"
+        if not datafile.exists():
+            response = requests.get(self.DATASET_URL, timeout=60)
+            response.raise_for_status()
+            datafile.write_text(response.text, encoding="utf-8")
+        return datafile.read_text(encoding="utf-8")
+
     def tokenize(self) -> None:
         """
         Tokenize the dataset.
         """
-        datafile = self.settings.output_dir / "input.txt"
-        if not datafile.exists():
-            with open(datafile, "w", encoding="utf-8") as f:
-                f.write(requests.get(self.DATASET_URL, timeout=60).text)
-        with open(datafile, "r", encoding="utf-8") as f:
-            self.dataset = f.read()
+        self.dataset = self.read_input_text()
 
         n = len(self.dataset)
         train_size = int(n * (1 - self.val_size))
@@ -355,12 +381,7 @@ class ShakespeareCharDatasetLoader(ShakespeareDatasetLoader):
         """
         Tokenize the dataset.
         """
-        datafile = self.settings.output_dir / "input.txt"
-        if not datafile.exists():
-            with open(datafile, "w", encoding="utf-8") as f:
-                f.write(requests.get(self.DATASET_URL, timeout=60).text)
-        with open(datafile, "r", encoding="utf-8") as f:
-            self.dataset = f.read()
+        self.dataset = self.read_input_text()
         self.encoder.build_vocabulary(self.dataset)
         n = len(self.dataset)
         train_size = int(n * (1 - self.val_size))
@@ -449,42 +470,27 @@ class Dataset:
         """
         return self.loader.vocab_size
 
-    def chunk(
+    def _window_starts(
         self, split: Literal["train", "val"], block_size: int
-    ) -> Dict[int, Tuple[torch.Tensor, torch.Tensor]]:
+    ) -> List[int]:
         """
-        Split numpy array data into non-intersecting pairs of batches of size
-        batch_size, where the second batch in the pair starts one index after
-        the start of the first batch.  If the last pair has a batch of length
-        less than batch_size, it won't be added.
+        Return the start offset of each full window in ``split``.
 
-        Args:
-            split: The dataset split to build batches from.
-                Either ``train``
-                or ``val``.
-            block_size: The size of the input sequence
+        Windows are ``block_size`` tokens apart. The following token must
+        exist, so the last incomplete window is omitted. The token values
+        stay on disk until a batch asks for them.
         """
         data = self.data[split]
-        # Split data into batches
-        pairs: Dict[int, Tuple[torch.Tensor, torch.Tensor]] = {}
-        i = 0
-        blocks = 0
-        while i + block_size < len(data):
-            first_batch = torch.from_numpy((data[i : i + block_size]).astype(np.int64))
-            second_batch = torch.from_numpy(
-                (data[i + 1 : i + 1 + block_size]).astype(np.int64)
-            )
-            pairs[blocks] = (first_batch, second_batch)
-            i += block_size
-            blocks += 1
+        starts: List[int] = []
+        position = 0
+        while position + block_size < len(data):
+            starts.append(position)
+            position += block_size
+        return starts
 
-        # If the last pair has a batch of length less than batch_size, remove it
-        if len(pairs) and (
-            len(pairs[blocks - 1][0]) < block_size
-            or len(pairs[blocks - 1][1]) < block_size
-        ):
-            del pairs[blocks - 1]
-        return pairs
+    def _window(self, data, start: int, block_size: int) -> torch.Tensor:
+        copied = np.array(data[start : start + block_size], dtype=np.int64)
+        return torch.from_numpy(copied)
 
     def get_batch(
         self, split: Literal["train", "val"], settings: TrainingSettings
@@ -508,9 +514,9 @@ class Dataset:
             ValueError: the split has no full window at ``settings.block_size``
 
         """
-        if split not in self.batches:
-            self.batches[split] = self.chunk(split, settings.block_size)
-            self.batch_order[split] = list(self.batches[split].keys())
+        block_size = settings.block_size
+        if split not in self.batch_order:
+            self.batch_order[split] = self._window_starts(split, block_size)
             random.shuffle(self.batch_order[split])
             self.index[split] = 0
         order = self.batch_order[split]
@@ -521,11 +527,12 @@ class Dataset:
                 f"at block_size {settings.block_size}"
             )
         cursor = self.index[split]
-        keys = [order[(cursor + i) % n] for i in range(settings.batch_size)]
-        # This is the input sequence for each batch element
-        input = torch.stack([self.batches[split][key][0] for key in keys])
-        # This is the next word after each sequence in ``input``
-        targets = torch.stack([self.batches[split][key][1] for key in keys])
+        starts = [order[(cursor + i) % n] for i in range(settings.batch_size)]
+        data = self.data[split]
+        input = torch.stack([self._window(data, start, block_size) for start in starts])
+        targets = torch.stack(
+            [self._window(data, start + 1, block_size) for start in starts]
+        )
         self.index[split] = (cursor + settings.batch_size) % n
         if settings.device_type == "cuda":
             # Pin arrays x, y which allows us to move them to the GPU

@@ -29,9 +29,7 @@ class OptimizerFactory:
 
     @staticmethod
     def new(
-        settings: TrainingSettings,
-        model: GPT,
-        checkpoint: Optional[Any] = None
+        settings: TrainingSettings, model: GPT, checkpoint: Optional[Any] = None
     ) -> torch.optim.AdamW:
         # Start with all of the candidate parameters
         param_dict = {pn: p for pn, p in model.named_parameters()}
@@ -51,7 +49,7 @@ class OptimizerFactory:
         # Create AdamW optimizer and use the fused version if it is available
         fused_available = "fused" in inspect.signature(torch.optim.AdamW).parameters
         use_fused = fused_available and settings.device_type == "cuda"
-        extra_args = {'fused': True} if use_fused else {}
+        extra_args = {"fused": True} if use_fused else {}
         optimizer = torch.optim.AdamW(
             optim_groups,
             lr=settings.learning_rate,
@@ -59,19 +57,23 @@ class OptimizerFactory:
                 settings.beta1,
                 settings.beta2,
             ),
-            **extra_args
+            **extra_args,
         )
         if checkpoint is not None and settings.init_from == "resume":
             optimizer.load_state_dict(checkpoint["optimizer"])
         pprint_dict(
             {
-                'Decayed parameters': f"{len(decay_params)}, with {num_decay_params:,} parameters",
-                'Non-decayed parameters': f"{len(nodecay_params)}, with {num_nodecay_params:,} parameters",
-                'Betas': f'({settings.beta1}, {settings.beta2})',
-                'Using fused AdamW': use_fused,
+                "Decayed parameters": (
+                    f"{len(decay_params)}, with {num_decay_params:,} parameters"
+                ),
+                "Non-decayed parameters": (
+                    f"{len(nodecay_params)}, with {num_nodecay_params:,} parameters"
+                ),
+                "Betas": f"({settings.beta1}, {settings.beta2})",
+                "Using fused AdamW": use_fused,
             },
-            title='Optimizer',
-            align=30
+            title="Optimizer",
+            align=30,
         )
         return optimizer
 
@@ -92,6 +94,7 @@ class GPTEvaluator:
     Args:
         settings: The evaluation settings
     """
+
     def __init__(self, settings: TrainingSettings):
         #: The training settings
         self.settings = settings
@@ -106,7 +109,9 @@ class GPTEvaluator:
         Return the path to the checkpoint file.
         """
         if self.settings.checkpoint_path.exists():
-            checkpoint = torch.load(self.settings.checkpoint_path, map_location=self.settings.device)
+            checkpoint = torch.load(
+                self.settings.checkpoint_path, map_location=self.settings.device
+            )
             return checkpoint
         return None
 
@@ -119,11 +124,11 @@ class GPTEvaluator:
             self.settings,
             init_from=self.settings.init_from,
             checkpoint=self.checkpoint,
-            vocab_size=self.vocab_size
+            vocab_size=self.vocab_size,
         )
         if self.settings.compile:
             # compile the model, if desired
-            model = torch.compile(model, backend='aot_eager')  # type: ignore
+            model = torch.compile(model, backend="aot_eager")  # type: ignore
         return model
 
     def setup(self) -> None:
@@ -156,7 +161,7 @@ class GPTEvaluator:
                 r = tqdm(
                     range(self.settings.eval_iters),
                     desc=f"Estimating {split} loss",
-                    colour='#777777'
+                    colour="#777777",
                 )
             else:
                 r = range(self.settings.eval_iters)
@@ -205,10 +210,7 @@ class GPTTrainer(GPTEvaluator):
         Return the path to the checkpoint file.
         """
         checkpoint = super().checkpoint
-        if (
-            checkpoint is not None and
-            self.settings.init_from == 'resume'
-        ):
+        if checkpoint is not None and self.settings.init_from == "resume":
             self.iter_num = checkpoint["iter_num"]
             self.best_val_loss = checkpoint["best_val_loss"]
         return checkpoint
@@ -218,17 +220,17 @@ class GPTTrainer(GPTEvaluator):
         Set up the training process.
         """
         info = {
-            'Device': self.settings.device,
-            'Parameter data type': self.settings.dtype,
-            'Tokens per iteration': self.settings.tokens_per_iter,
-            'Random seed': self.settings.random_seed,
-            'Using DDP': self.settings.ddp,
+            "Device": self.settings.device,
+            "Parameter data type": self.settings.dtype,
+            "Tokens per iteration": self.settings.tokens_per_iter,
+            "Random seed": self.settings.random_seed,
+            "Using DDP": self.settings.ddp,
         }
 
         # Set up DDP, if desired
         if self.settings.ddp:
-            info['DDP backend'] = self.settings.backend
-            info['DDP local rank'] = self.settings.ddp_local_rank
+            info["DDP backend"] = self.settings.backend
+            info["DDP local rank"] = self.settings.ddp_local_rank
             torch.distributed.init_process_group(
                 backend=self.settings.backend,
                 world_size=self.settings.ddp_world_size,
@@ -242,14 +244,14 @@ class GPTTrainer(GPTEvaluator):
         torch.backends.cudnn.allow_tf32 = True
 
         if self.settings.is_master_process:
-            info['Checkpoint file'] = self.settings.checkpoint_path
+            info["Checkpoint file"] = self.settings.checkpoint_path
             os.makedirs(self.settings.out_dir, exist_ok=True)
 
         # Set up the model
         self.model  # pylint: disable=pointless-statement
-        info['GPT parameters'] = self.model.get_num_params()
+        info["GPT parameters"] = self.model.get_num_params()
 
-        pprint_dict(info, title='Training Setup', align=30)
+        pprint_dict(info, title="Training Setup", align=30)
         # Set up the optimizer
         self.optimizer  # pylint: disable=pointless-statement
         # Set up the scaler
@@ -275,9 +277,7 @@ class GPTTrainer(GPTEvaluator):
 
         This is only enabled if the dtype is float16.
         """
-        return torch.cuda.amp.GradScaler(
-            enabled=(self.settings.dtype == 'float16')
-        )
+        return torch.cuda.amp.GradScaler(enabled=(self.settings.dtype == "float16"))
 
     @cached_property
     def optimizer(self) -> torch.optim.AdamW:
@@ -288,11 +288,7 @@ class GPTTrainer(GPTEvaluator):
         Returns:
             The configured AdamW optimizer.
         """
-        return OptimizerFactory.new(
-            self.settings,
-            self.model,
-            self.checkpoint
-        )
+        return OptimizerFactory.new(self.settings, self.model, self.checkpoint)
 
     @property
     def learning_rate(self) -> float:
@@ -311,7 +307,9 @@ class GPTTrainer(GPTEvaluator):
         rate: float = 0.0
         if self.iter_num < self.settings.warmup_iters:
             # Linearly increaase learning rate during the warmup period
-            rate = self.settings.learning_rate * self.iter_num / self.settings.warmup_iters
+            rate = (
+                self.settings.learning_rate * self.iter_num / self.settings.warmup_iters
+            )
         elif self.iter_num > self.settings.lr_decay_iters:
             # Don't decay past the end of the schedule
             rate = self.settings.min_lr
@@ -322,7 +320,9 @@ class GPTTrainer(GPTEvaluator):
             assert 0 <= decay_ratio <= 1, f"decay_ratio is out of bounds: {decay_ratio}"
             # coeff range: [0,1]
             coeff = 0.5 * (1.0 + math.cos(math.pi * decay_ratio))
-            rate = self.settings.min_lr + coeff * (self.settings.learning_rate - self.settings.min_lr)
+            rate = self.settings.min_lr + coeff * (
+                self.settings.learning_rate - self.settings.min_lr
+            )
         return rate
 
     @torch.no_grad()
@@ -342,7 +342,9 @@ class GPTTrainer(GPTEvaluator):
         """
         Save a checkpoint for our model
         """
-        assert self.raw_model is not None, "save_checkpoint called before model is initialized"
+        assert self.raw_model is not None, (
+            "save_checkpoint called before model is initialized"
+        )
         if self.settings.is_master_process and self.iter_num > 0:
             checkpoint = {
                 "model": self.raw_model.state_dict(),
@@ -353,7 +355,9 @@ class GPTTrainer(GPTEvaluator):
                 "config": self.settings.model_dump(),
             }
             torch.save(checkpoint, self.settings.checkpoint_path)
-            click.secho(f"Saved checkpoint to {self.settings.checkpoint_path}", fg='yellow')
+            click.secho(
+                f"Saved checkpoint to {self.settings.checkpoint_path}", fg="yellow"
+            )
 
     def evaluate(self) -> None:
         """
@@ -368,16 +372,22 @@ class GPTTrainer(GPTEvaluator):
             If the validation loss is the best we've seen so far, we write a
             checkpoint, and update :py:attr:`best_val_loss`.
         """
-        if self.iter_num % self.settings.eval_interval == 0 and self.settings.is_master_process:
+        if (
+            self.iter_num % self.settings.eval_interval == 0
+            and self.settings.is_master_process
+        ):
             losses = self.estimate_loss()
-            fg = 'red' if losses['val'] > self.best_val_loss else 'green'
+            fg = "red" if losses["val"] > self.best_val_loss else "green"
             click.secho(
                 f"Eval {self.iter_num}: train loss: {losses['train']:.4f}, "
                 f"val loss: {losses['val']:.4f}",
-                fg=fg
+                fg=fg,
             )
-            if losses['val'] < self.best_val_loss or self.settings.always_save_checkpoint:
-                self.best_val_loss = losses['val']
+            if (
+                losses["val"] < self.best_val_loss
+                or self.settings.always_save_checkpoint
+            ):
+                self.best_val_loss = losses["val"]
                 self.save_checkpoint()
 
     def log(self, loss: torch.Tensor, elapsed: float, deltaT: float) -> None:
@@ -394,27 +404,32 @@ class GPTTrainer(GPTEvaluator):
             deltaT: The time for the last micro batch
         """
         assert self.raw_model is not None, "log called before model is initialized"
-        if self.iter_num % self.settings.log_interval == 0 and self.settings.is_master_process:
+        if (
+            self.iter_num % self.settings.log_interval == 0
+            and self.settings.is_master_process
+        ):
             lossf = loss.item() * self.settings.gradient_accumulation_steps
-            # Let the training loop settle a bit before we start logging
+            # MFU needs a few steps before the iteration time settles.
             if self.local_iter_num >= 5:
                 mfu = self.raw_model.estimate_mfu(
-                    self.settings.batch_size * self.settings.gradient_accumulation_steps,
-                    deltaT
+                    self.settings.batch_size
+                    * self.settings.gradient_accumulation_steps,
+                    deltaT,
                 )
                 self.mfu = mfu if self.mfu == -1.0 else 0.9 * self.mfu + 0.1 * mfu
-                click.secho(
-                    f"Iter {self.iter_num}: loss={lossf:.4f}, elapsed={elapsed:.2f} per_iter={deltaT:.2f}s, "
-                    f"mfu {self.mfu * 100:.2f}%  lr={self.learning_rate:.2e}",
-                )
+            click.secho(
+                f"Iter {self.iter_num}: loss={lossf:.4f}, "
+                f"elapsed={elapsed:.2f} per_iter={deltaT:.2f}s, "
+                f"mfu {self.mfu * 100:.2f}%  lr={self.learning_rate:.2e}",
+            )
 
     def train(self) -> None:
         """
         The training loop.
         """
         self.setup()
-        click.secho('\n\nTraining', fg='yellow')
-        click.secho('========', fg='yellow')
+        click.secho("\n\nTraining", fg="yellow")
+        click.secho("========", fg="yellow")
         _input, targets = self.dataset.get_batch("train", self.settings)
         t_start = time.time()
         t0 = t_start
@@ -442,7 +457,7 @@ class GPTTrainer(GPTEvaluator):
                     _, loss = self.model(_input, targets)
                     # scale the loss to account for gradient accumulation
                     loss = loss / self.settings.gradient_accumulation_steps
-                # immediately async prefetch next batch while model is doing the forward pass on the GPU
+                # prefetch the next batch while the model runs the forward pass
                 _input, targets = self.dataset.get_batch("train", self.settings)
                 # backward pass, with gradient scaling if training in fp16
                 self.scaler.scale(loss).backward()
@@ -450,7 +465,9 @@ class GPTTrainer(GPTEvaluator):
             # Clip gradients, update weights
             if self.settings.grad_clip != 0.0:
                 self.scaler.unscale_(self.optimizer)
-                torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.settings.grad_clip)
+                torch.nn.utils.clip_grad_norm_(
+                    self.model.parameters(), self.settings.grad_clip
+                )
             self.scaler.step(self.optimizer)
             self.scaler.update()
             # Flush out gradients, no need to keep them around

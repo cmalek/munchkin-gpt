@@ -31,6 +31,7 @@ class GPTConfig:
     """
     This dataclass holds our hyperparameters for the architecture of the GPT model.
     """
+
     #: The context window size in tokens
     block_size: int = 1024
     #: The desired vocabulary size. This is the GPT-2 vocabulary size of 50257,
@@ -51,48 +52,6 @@ class GPTConfig:
     #: GELU approximation. ``"none"`` is the erf GELU used for scratch training.
     #: ``"tanh"`` is the approximation GPT-2 was trained with.
     gelu_approximate: str = "none"
-
-
-class LayerNorm(nn.Module):
-    """
-    Our own implementation of :ref:`torch.nn.LayerNorm`, because in the PyTorch
-    version, you can't specify the bias as None.
-
-    Layer normalization is used in neural networks to normalize the activities
-    of the neurons.  Performing this normalization helps the to reduce the
-    training time of the model, and can improve the model's performance.
-
-    The output of this is the input with a mean of zero and unit variance.
-
-
-    Args:
-        ndim: The number of dimensions of the input tensor.
-
-    Keyword Arguments:
-        bias: If ``True``, add a learnable bias to the normalized output.  Otherwise
-            add no bias.
-
-    """
-
-    def __init__(self, ndim: int, bias: bool = False):
-        super().__init__()
-        #: The weight parameter.  Has shape ``(ndim,)``.
-        self.weight: nn.Parameter = nn.Parameter(torch.ones(ndim))
-        #: The bias parameter.  Has shape ``(ndim,)`` if ``bias=True``
-        self.bias: Optional[nn.Parameter] = nn.Parameter(torch.zeros(ndim)) if bias else None
-
-    def forward(self, input):
-        """
-        Return ``input``, normalized by the mean and variance of its last 2
-        dimensions.
-
-        Args:
-            input: The input tensor.  Should have shape ``(d0, d1, ..., dn, ndim)``.
-
-        Returns:
-            The normalized tensor, which has the same shape as the input.
-        """
-        return F.layer_norm(input, self.weight.shape, self.weight, self.bias, 1e-5)
 
 
 class AttentionHead(nn.Module):
@@ -117,16 +76,16 @@ class AttentionHead(nn.Module):
         self.n_head = config.n_head
         #: The embedding dimensionality
         self.n_embd = config.n_embd
-        #: The dropout rate.  We set this to 0 during evaluation, and > 0 during training.
+        #: The dropout rate.  0 during evaluation, and > 0 during training.
         self.dropout = config.dropout
         #: Flash attention make GPU go brrrrr but support is only in PyTorch >= 2.0
         self.flash = hasattr(torch.nn.functional, "scaled_dot_product_attention")
         if not self.flash:
             click.secho(
-                "WARNING: using slow attention. Flash Attention requires PyTorch >= 2.0",
-                fg='yellow'
+                "WARNING: using slow attention. Flash Attention needs PyTorch >= 2.0",
+                fg="yellow",
             )
-            # causal mask to ensure that attention is only applied to the left in the input sequence
+            # causal mask: attention only applies to tokens on the left
             self.register_buffer(
                 "bias",
                 torch.tril(torch.ones(config.block_size, config.block_size)).view(
@@ -148,34 +107,25 @@ class AttentionHead(nn.Module):
         # batch size, sequence length, embedding dimensionality (n_embd)
         batch_size, seq_length, n_embed = input.size()
 
-        # calculate query, key, values for all heads in batch and move head forward to be the batch dim
+        # query, key, values for all heads, then move heads into the batch dim
         query, key, value = self.c_attn(input).split(self.n_embd, dim=2)
 
         # The keys: what we have
         key = key.view(
-            batch_size,
-            seq_length,
-            self.n_head,
-            n_embed // self.n_head
+            batch_size, seq_length, self.n_head, n_embed // self.n_head
         ).transpose(1, 2)
 
         # The queries: what we want to find
         query = query.view(
-            batch_size,
-            seq_length,
-            self.n_head,
-            n_embed // self.n_head
+            batch_size, seq_length, self.n_head, n_embed // self.n_head
         ).transpose(1, 2)
 
         # The values: what we will output based on what we find
         value = value.view(
-            batch_size,
-            seq_length,
-            self.n_head,
-            n_embed // self.n_head
+            batch_size, seq_length, self.n_head, n_embed // self.n_head
         ).transpose(1, 2)
 
-        # causal self-attention; Self-attend: (B, nh, T, hs) x (B, nh, hs, T) -> (B, nh, T, T)
+        # causal self-attention: (B, nh, T, hs) x (B, nh, hs, T) -> (B, nh, T, T)
         if self.flash:
             # efficient attention using Flash Attention CUDA kernels
             y = torch.nn.functional.scaled_dot_product_attention(
@@ -183,14 +133,16 @@ class AttentionHead(nn.Module):
                 key,
                 value,
                 attn_mask=None,
-                dropout_p=self.dropout,
+                dropout_p=self.dropout if self.training else 0.0,
                 is_causal=True,
             )
         else:
             # Do the attention calculation
             att = (query @ key.transpose(-2, -1)) * (1.0 / math.sqrt(key.size(-1)))
             # Mask out our future tokens
-            att = att.masked_fill(self.bias[:, :, :seq_length, :seq_length] == 0, float("-inf"))  # type: ignore
+            att = att.masked_fill(
+                self.bias[:, :, :seq_length, :seq_length] == 0, float("-inf")
+            )  # type: ignore
             # Turn the attention into a probability distribution
             att = F.softmax(att, dim=-1)
             # Maybe apply some attention dropout
@@ -257,11 +209,11 @@ class TransformerBlock(nn.Module):
     def __init__(self, config: "GPTConfig"):
         super().__init__()
         #: The input layer normalization
-        self.ln_1 = LayerNorm(config.n_embd, bias=config.bias)
+        self.ln_1 = nn.LayerNorm(config.n_embd, bias=config.bias)
         #: The self-attention head
         self.attn = AttentionHead(config)
         #: The output layer normalization
-        self.ln_2 = LayerNorm(config.n_embd, bias=config.bias)
+        self.ln_2 = nn.LayerNorm(config.n_embd, bias=config.bias)
         #: The feed-forward network
         self.mlp = MLP(config)
 
@@ -275,26 +227,25 @@ class TransformerBlock(nn.Module):
 
 
 class GPT(nn.Module):
-
     PRETRAINED_MODEL_ARGS = {
-        "gpt2": {'n_layer': 12, 'n_head': 12, 'n_embd': 768},          # 124M params
-        "gpt2-medium": {'n_layer': 24, 'n_head': 16, 'n_embd': 1024},  # 350M params
-        "gpt2-large": {'n_layer': 36, 'n_head': 20, 'n_embd': 1280},   # 774M params
-        "gpt2-xl": {'n_layer': 48, 'n_head': 25, 'n_embd': 1600},      # 1558M params
+        "gpt2": {"n_layer": 12, "n_head": 12, "n_embd": 768},  # 124M params
+        "gpt2-medium": {"n_layer": 24, "n_head": 16, "n_embd": 1024},  # 350M params
+        "gpt2-large": {"n_layer": 36, "n_head": 20, "n_embd": 1280},  # 774M params
+        "gpt2-xl": {"n_layer": 48, "n_head": 25, "n_embd": 1600},  # 1558M params
     }
 
     @classmethod
     def from_checkpoint(cls, checkpoint: Any, dropout: Optional[float] = None) -> "GPT":
         dropout = checkpoint["model_args"]["dropout"] if dropout is None else dropout
         config = GPTConfig(
-            n_layer=checkpoint['model_args']['n_layer'],
-            n_head=checkpoint['model_args']['n_head'],
-            n_embd=checkpoint['model_args']['n_embd'],
-            block_size=checkpoint['model_args']['block_size'],
+            n_layer=checkpoint["model_args"]["n_layer"],
+            n_head=checkpoint["model_args"]["n_head"],
+            n_embd=checkpoint["model_args"]["n_embd"],
+            block_size=checkpoint["model_args"]["block_size"],
             dropout=dropout,
-            bias=checkpoint['model_args']['bias'],
-            vocab_size=checkpoint['model_args']['vocab_size'],
-            gelu_approximate=checkpoint['model_args'].get('gelu_approximate', 'none'),
+            bias=checkpoint["model_args"]["bias"],
+            vocab_size=checkpoint["model_args"]["vocab_size"],
+            gelu_approximate=checkpoint["model_args"].get("gelu_approximate", "none"),
         )
         pprint_dict(asdict(config), title="Model configuration", align=30)
 
@@ -305,34 +256,33 @@ class GPT(nn.Module):
         state_dict = {}
         for key, value in checkpoint["model"].items():
             if key.startswith(unwanted_prefix):
-                key = key[len(unwanted_prefix):]
+                key = key[len(unwanted_prefix) :]
             state_dict[key] = value
-        click.secho("Loading state dict ... ", fg='green', nl=False)
+        click.secho("Loading state dict ... ", fg="green", nl=False)
         model.load_state_dict(state_dict)
-        click.secho("Done", fg='cyan')
+        click.secho("Done", fg="cyan")
         return model
 
     @classmethod
     def from_pretrained(
-        cls,
-        model_type: str,
-        override_args: Optional[Dict[str, Any]] = None
+        cls, model_type: str, override_args: Optional[Dict[str, Any]] = None
     ) -> "GPT":
-        assert model_type in cls.PRETRAINED_MODEL_ARGS, \
-            f'unknown model type specified: {model_type}'
+        assert model_type in cls.PRETRAINED_MODEL_ARGS, (
+            f"unknown model type specified: {model_type}"
+        )
         if override_args is None:
             override_args = {}
         # n_layer, n_head and n_embd are determined from model_type
         config_args: Dict[str, Any] = {
-            'vocab_size': 50257,  # always 50257 for GPT model checkpoints
-            'block_size': 1024,   # always 1024 for GPT model checkpoints
-            'bias': True,         # always True for GPT model checkpoints
-            'gelu_approximate': 'tanh',  # GPT-2 was trained with tanh GELU
+            "vocab_size": 50257,  # always 50257 for GPT model checkpoints
+            "block_size": 1024,  # always 1024 for GPT model checkpoints
+            "bias": True,  # always True for GPT model checkpoints
+            "gelu_approximate": "tanh",  # GPT-2 was trained with tanh GELU
         }
         config_args.update(cls.PRETRAINED_MODEL_ARGS[model_type])
         click.secho(
             "    WARNING: forcing vocab_size=50257, block_size=1024, bias=True",
-            fg='yellow'
+            fg="yellow",
         )
         # only dropout can be overridden see more notes below
         assert all(k == "dropout" for k in override_args)
@@ -340,12 +290,11 @@ class GPT(nn.Module):
         if "dropout" in override_args:
             click.secho(
                 f"    WARNING: overriding dropout rate to {override_args['dropout']}",
-                fg='yellow'
+                fg="yellow",
             )
             config_args["dropout"] = override_args["dropout"]
         click.secho(
-            f"    Loading weights from pretrained gpt: {model_type}",
-            fg='green'
+            f"    Loading weights from pretrained gpt: {model_type}", fg="green"
         )
 
         # create a from-scratch initialized minGPT model
@@ -374,8 +323,9 @@ class GPT(nn.Module):
         # Basically the QpenAI checkpoints use a "Conv1D" module, but we only
         # want to use a vanilla Linear this means that we have to transpose
         # these weights when we import them
-        assert len(sd_keys_hf) == len(sd_keys), \
+        assert len(sd_keys_hf) == len(sd_keys), (
             f"mismatched keys: {len(sd_keys_hf)} != {len(sd_keys)}"
+        )
         for k in sd_keys_hf:
             if any(k.endswith(w) for w in transposed):
                 # special treatment for the Conv1D weights we need to transpose
@@ -400,15 +350,17 @@ class GPT(nn.Module):
         self.transformer = nn.ModuleDict(
             {
                 # The token embedding
-                'wte': nn.Embedding(config.vocab_size, config.n_embd),
+                "wte": nn.Embedding(config.vocab_size, config.n_embd),
                 # The position embedding
-                'wpe': nn.Embedding(config.block_size, config.n_embd),
+                "wpe": nn.Embedding(config.block_size, config.n_embd),
                 # The dropout mechinism
-                'drop': nn.Dropout(config.dropout),
+                "drop": nn.Dropout(config.dropout),
                 # The transformer blocks
-                'h': nn.ModuleList([TransformerBlock(config) for _ in range(config.n_layer)]),
+                "h": nn.ModuleList(
+                    [TransformerBlock(config) for _ in range(config.n_layer)]
+                ),
                 # The final layer normalization
-                'ln_f': LayerNorm(config.n_embd, bias=config.bias),
+                "ln_f": nn.LayerNorm(config.n_embd, bias=config.bias),
             }
         )
         #: The final linear projection for the logit prediction
@@ -461,9 +413,7 @@ class GPT(nn.Module):
             torch.nn.init.normal_(module.weight, mean=0.0, std=0.02)
 
     def forward(
-        self,
-        input: torch.Tensor,
-        targets: Optional[torch.Tensor] = None
+        self, input: torch.Tensor, targets: Optional[torch.Tensor] = None
     ) -> tuple[torch.Tensor, Optional[torch.Tensor]]:
         """
         Send the input through the transformer model.  If ``targets`` is not
@@ -493,9 +443,10 @@ class GPT(nn.Module):
         """
         #: seq_length here is the length of our input sequences, _ is the batch size
         _, seq_length = input.size()
-        assert (
-            seq_length <= self.config.block_size
-        ), f"Cannot forward sequence of length {seq_length}, block size is only {self.config.block_size}"
+        assert seq_length <= self.config.block_size, (
+            f"Cannot forward sequence of length {seq_length}, "
+            f"block size is only {self.config.block_size}"
+        )
         # Construct the position indices for the input, shape (seq_length,)
         pos = torch.arange(0, seq_length, dtype=torch.long, device=input.device)
 
@@ -547,11 +498,7 @@ class GPT(nn.Module):
             if hasattr(block.attn, "bias"):
                 block.attn.bias = block.attn.bias[:, :, :block_size, :block_size]
 
-    def estimate_mfu(
-        self,
-        fwdbwd_per_iter: int,
-        dt: float
-    ) -> float:
+    def estimate_mfu(self, fwdbwd_per_iter: int, dt: float) -> float:
         """
         Estimate model flops utilization (MFU) in units of A100 bfloat16 peak FLOPS.
 
@@ -577,13 +524,12 @@ class GPT(nn.Module):
 
 
 class GPTModelLoader:
-
     def new(
         self,
         settings: InferenceSettings,
-        init_from: str = 'scratch',
+        init_from: str = "scratch",
         checkpoint: Optional[Any] = None,
-        vocab_size: Optional[int] = None
+        vocab_size: Optional[int] = None,
     ) -> GPT:
         """
         Return a new GPT model.
@@ -607,11 +553,11 @@ class GPTModelLoader:
         self.checkpoint = checkpoint
         self.vocab_size = vocab_size
         self.init_from = init_from
-        if init_from == 'scratch':
+        if init_from == "scratch":
             model = self.from_scratch()
-        elif init_from == 'resume':
+        elif init_from == "resume":
             model = self.from_checkpoint()
-        elif init_from.startswith('gpt2'):
+        elif init_from.startswith("gpt2"):
             model = self.from_pretrained()
         else:
             raise ValueError(f"Unknown init_from: {init_from}")
@@ -659,4 +605,4 @@ class GPTModelLoader:
         Returns:
             A GPT model with parameters loaded from the pretrained model.
         """
-        return GPT.from_pretrained(self.init_from, {'dropout': 0.0})
+        return GPT.from_pretrained(self.init_from, {"dropout": 0.0})

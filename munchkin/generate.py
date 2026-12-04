@@ -1,16 +1,15 @@
 from contextlib import AbstractContextManager, nullcontext
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Optional, Dict
+from typing import Any, Optional
 
-import click
 import torch
 from torch.nn import functional as F
 
 from munchkin.utils import pprint_dict
 
 from .data import Dataset
-from .model import GPT, GPTModelLoader
+from .model import GPT
 from .settings import TrainingSettings
 
 
@@ -39,7 +38,7 @@ class GPTGenerator:
     def __init__(
         self,
         model_name: str,
-        device: str = 'cuda',
+        device: str = "cuda",
         random_seed: int = 1337,
         temperature: float = 0.8,
         top_k: Optional[int] = None,
@@ -66,13 +65,13 @@ class GPTGenerator:
         Set up the training process.
         """
         info = {
-            'Device': self.device,
-            'Random seed': self.random_seed,
-            'Temperature': self.temperature,
-            'Top k': self.top_k,
-            'Compile': self.compile,
+            "Device": self.device,
+            "Random seed": self.random_seed,
+            "Temperature": self.temperature,
+            "Top k": self.top_k,
+            "Compile": self.compile,
         }
-        pprint_dict(info, title='Generation Setup', align=30)
+        pprint_dict(info, title="Generation Setup", align=30)
 
         # Set up torch itself
         torch.manual_seed(self.random_seed)
@@ -81,10 +80,12 @@ class GPTGenerator:
         torch.backends.cudnn.allow_tf32 = True
 
         # Try to find the tokenizer
-        config_path = Path(__file__).parent.parent / 'etc/training' / f'{self.model_name}.env'
+        config_path = (
+            Path(__file__).parent.parent / "etc/training" / f"{self.model_name}.env"
+        )
         settings = TrainingSettings(_env_file=config_path)
         self.encoder = Dataset.get_tokenizer(settings.dataset)
-        if hasattr(self.encoder, 'load_vocabulary'):
+        if hasattr(self.encoder, "load_vocabulary"):
             self.encoder.load_vocabulary(settings.dataset)
 
         # Set up the model
@@ -96,20 +97,16 @@ class GPTGenerator:
         Return a context manager that performs autocasting if :py:attr:`dtype`
         is ``float16`` or ``bfloat16``.
 
-        If :py:meth:`device_type` is ``cpu``, this returns a null context
-        manager.
+        If the device is ``cpu``, this returns a null context manager.
+        ``cuda`` and ``mps`` use autocast.
 
         Returns:
             A context manager
         """
-        if self.device in ['cpu', 'mps']:
+        device = self.device.split(":")[0]
+        if device == "cpu":
             return nullcontext()
-        else:
-            device = self.device.split(':')[0]
-            return torch.amp.autocast(
-                device_type=device,
-                dtype=self.torch_dtype
-            )
+        return torch.amp.autocast(device_type=device, dtype=self.torch_dtype)
 
     @property
     def torch_dtype(self) -> torch.dtype:
@@ -128,7 +125,9 @@ class GPTGenerator:
         """
         Return the path to the checkpoint file.
         """
-        checkpoint_path = Path(__file__).parent.parent / 'models' / self.model_name / 'checkpoint.pt'
+        checkpoint_path = (
+            Path(__file__).parent.parent / "models" / self.model_name / "checkpoint.pt"
+        )
         assert checkpoint_path.exists(), f'No checkpoint found for "{self.model_name}"'
         return torch.load(checkpoint_path, map_location=self.device)
 
@@ -148,8 +147,8 @@ class GPTGenerator:
         """
         Tokenize the given text.
         """
-        assert self.encoder is not None, 'No encoder found'
-        idx = self.encoder.encode(text, allowed_special={'<|endoftext|>'})
+        assert self.encoder is not None, "No encoder found"
+        idx = self.encoder.encode(text, allowed_special={"<|endoftext|>"})
         return torch.tensor(idx, dtype=torch.long, device=self.device)[None, ...]
 
     def untokenize(self, tokens: torch.Tensor) -> str:
@@ -162,7 +161,7 @@ class GPTGenerator:
         Returns:
             The text representation of the given tokens
         """
-        assert self.encoder is not None, 'No encoder found'
+        assert self.encoder is not None, "No encoder found"
         return self.encoder.decode(tokens[0].tolist())
 
     @torch.no_grad()
@@ -196,7 +195,7 @@ class GPTGenerator:
                 idx_cond = (
                     idx
                     if idx.size(1) <= self.model.config.block_size
-                    else idx[:, -self.model.config.block_size:]
+                    else idx[:, -self.model.config.block_size :]
                 )
                 # Run our sequence through the model to get our logits
                 logits, _ = self.model(idx_cond)
