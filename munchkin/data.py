@@ -336,10 +336,20 @@ class ShakespeareDatasetLoader(DatasetLoader):
 
 
 class ShakespeareCharDatasetLoader(ShakespeareDatasetLoader):
-    #: The encoding function
-    encoder: Any = CharTokenizer()
+    """
+    Character-level Shakespeare loader. Each instance owns its tokenizer.
+
+    Args:
+        settings: Dataset paths and the validation split.
+    """
+
     #: The name of the dataset
-    dataset_name = Literal["shakespeare_char"]
+    dataset_name: Literal["shakespeare_char"] = "shakespeare_char"
+
+    def __init__(self, settings: DatasetSettings, **kwargs):
+        super().__init__(settings, **kwargs)
+        #: The character tokenizer for this loader. Not shared across loaders.
+        self.encoder = CharTokenizer()
 
     def tokenize(self) -> None:
         """
@@ -402,6 +412,8 @@ class Dataset:
         Returns:
             The tokenizer class
         """
+        if dataset_name == "shakespeare_char":
+            return CharTokenizer()
         return cls.LOADERS[dataset_name].encoder
 
     def __init__(

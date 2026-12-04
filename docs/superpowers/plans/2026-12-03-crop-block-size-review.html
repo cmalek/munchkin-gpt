@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plan review — crop_block_size</title>
+<style>
+  :root {
+    --ink: #1c1915;
+    --muted: #5c564c;
+    --paper: #f6f3ec;
+    --card: #fffdf8;
+    --line: #e2d9c8;
+    --high: #8c2f2f;
+    --med: #8a5a12;
+    --low: #2f5d45;
+    --obs: #1e4d3a;
+    --inf: #3d4a6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 16px/1.5 "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif;
+  }
+  main { max-width: 980px; margin: 0 auto; padding: 2.5rem 1.4rem 4rem; }
+  h1 { font-size: 2rem; line-height: 1.15; margin: 0 0 0.4rem; letter-spacing: -0.02em; }
+  h2 { font-size: 1.35rem; margin: 2.4rem 0 0.7rem; border-top: 1px solid var(--line); padding-top: 1.2rem; }
+  h3 { font-size: 1.05rem; margin: 1.2rem 0 0.4rem; }
+  p, li { color: var(--ink); }
+  .lede { color: var(--muted); margin-top: 0; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.7rem; margin: 1.2rem 0 0.4rem; }
+  .tile { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 0.75rem 0.85rem; }
+  .tile .k { display: block; font: 11px/1.2 ui-sans-serif, system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+  .tile .v { display: block; margin-top: 0.25rem; font-size: 1.02rem; }
+  .card { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--low); border-radius: 8px; padding: 0.9rem 1rem 1rem; margin: 0.8rem 0; }
+  .card.note { border-left-color: var(--med); }
+  .meta { font: 12px/1.4 ui-sans-serif, system-ui, sans-serif; color: var(--muted); display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.2rem 0 0.6rem; }
+  .badge { border-radius: 999px; padding: 0.1rem 0.5rem; border: 1px solid var(--line); }
+  .badge.ok { color: var(--low); }
+  .badge.note { color: var(--med); }
+  code, .path { font: 13px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  pre {
+    background: #1c1915;
+    color: #f6f3ec;
+    border-radius: 8px;
+    padding: 0.9rem 1rem;
+    overflow-x: auto;
+    font: 13px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  table { width: 100%; border-collapse: collapse; background: var(--card); font-size: 0.92rem; }
+  th, td { border: 1px solid var(--line); padding: 0.45rem 0.55rem; vertical-align: top; text-align: left; }
+  th { background: #efe8da; font: 12px/1.3 ui-sans-serif, system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase; }
+  .ok { color: var(--low); font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.82rem; font-weight: 650; }
+  .note-cell { color: var(--med); font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.82rem; font-weight: 650; }
+  ol.steps > li { margin: 0.55rem 0; }
+  svg { width: 100%; height: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Plan review: crop_block_size</h1>
+  <p class="lede">Finding 2. <span class="path">docs/superpowers/plans/2026-12-03-crop-block-size.md</span> against <span class="path">docs/superpowers/specs/2026-12-03-crop-block-size-design.md</span> and <span class="path">munchkin/model.py</span>. Local page, written 2026-12-03.</p>
+
+  <div class="tiles">
+    <div class="tile"><span class="k">Verdict</span><span class="v">Approved</span></div>
+    <div class="tile"><span class="k">Blocking gaps</span><span class="v">None</span></div>
+    <div class="tile"><span class="k">Spec items</span><span class="v">12 covered, 1 shared path</span></div>
+    <div class="tile"><span class="k">Code checks</span><span class="v">Passed on torch 2.15.0</span></div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <span class="badge ok">Ready to implement</span>
+      <span class="badge ok">One task</span>
+      <span class="badge note">Two notes, neither blocks</span>
+    </div>
+    <p>The plan points the crop at <code>transformer.wpe</code>, which is the attribute <code>GPT.forward</code> already reads. The shrink test fails on the current method with <code>AttributeError</code> for <code>position_embeddings</code>, and the assertions after that call reject a fix that only writes <code>config.block_size</code> or builds a fresh embedding. The longer-context test is labeled as already green, so an implementer will not mistake it for the red check.</p>
+  </div>
+
+  <h2>The defect the plan repairs</h2>
+  <p><code>GPT.__init__</code> stores position embeddings under the <code>ModuleDict</code> key <code>wpe</code> (line 393). <code>forward</code> reads <code>self.transformer.wpe</code> (line 497). <code>crop_block_size</code> (lines 530–534) assigns <code>self.transformer.position_embeddings</code>. On this tree, <code>ModuleDict</code> raises <code>AttributeError: 'ModuleDict' object has no attribute 'position_embeddings'</code>. The assignment of <code>config.block_size</code> happens first, so a failed crop has already shortened the recorded context and left the table at the old width.</p>
+  <p>Both callers already invoke the method and need no edit: <code>GPTModelLoader.new</code> at lines 604–606, and root <code>train.py</code> at lines 243–244. Scratch init builds the config at the requested block size, so it never crops. <code>from_pretrained</code> fixes block size at 1024, so any smaller setting reaches this method.</p>
+
+  <svg viewBox="0 0 920 168" role="img" aria-label="Crop lookup before and after the plan">
+    <rect x="16" y="24" width="430" height="120" rx="8" fill="#f8ecec" stroke="#8c2f2f"/>
+    <text x="32" y="50" font-size="13" font-family="ui-sans-serif, system-ui" fill="#8c2f2f">Current</text>
+    <text x="32" y="78" font-size="14" font-family="ui-monospace, Menlo, monospace">config.block_size = new</text>
+    <text x="32" y="104" font-size="14" font-family="ui-monospace, Menlo, monospace">position_embeddings.weight[:new]</text>
+    <text x="32" y="128" font-size="13" font-family="ui-sans-serif, system-ui" fill="#5c564c">AttributeError. wpe stays old width.</text>
+    <rect x="474" y="24" width="430" height="120" rx="8" fill="#e7eee9" stroke="#2f5d45"/>
+    <text x="490" y="50" font-size="13" font-family="ui-sans-serif, system-ui" fill="#2f5d45">Plan, step 3</text>
+    <text x="490" y="78" font-size="14" font-family="ui-monospace, Menlo, monospace">config.block_size = new</text>
+    <text x="490" y="104" font-size="14" font-family="ui-monospace, Menlo, monospace">wpe.weight = Parameter(wpe.weight[:new])</text>
+    <text x="490" y="128" font-size="13" font-family="ui-sans-serif, system-ui" fill="#5c564c">Prefix rows kept. Mask loop unchanged.</text>
+  </svg>
+
+  <h2>Completeness</h2>
+  <p>Every contract line in the spec has a step, an assertion, or an explicit out-of-scope exclusion. One contract case shares the shrink path and has no call of its own.</p>
+  <table>
+    <thead>
+      <tr><th>Spec requirement</th><th>Where the plan pins it</th><th></th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>new &gt; old</code> raises <code>AssertionError</code> before any write. Config and weight stay at <code>old</code>.</td>
+        <td><code>test_crop_block_size_rejects_a_longer_context</code> crops 8 to 9 and checks block size 8 and weight <code>(8, 8)</code>. Step 3 leaves the assert as the first statement.</td>
+        <td class="ok">Covered</td>
+      </tr>
+      <tr>
+        <td><code>new &lt; old</code> sets <code>config.block_size</code>.</td>
+        <td>Shrink test asserts <code>config.block_size == 3</code>.</td>
+        <td class="ok">Covered</td>
+      </tr>
+      <tr>
+        <td><code>new == old</code> is allowed by the same <code>&lt;=</code> contract and keeps every row.</td>
+        <td>No call passes 8 into an 8-row model. The slice <code>weight[:old]</code> is the same statement as the shrink.</td>
+        <td class="note-cell">Same path</td>
+      </tr>
+      <tr>
+        <td>First <code>new</code> rows of <code>wpe.weight</code> are unchanged. State-dict key stays <code>transformer.wpe.weight</code>. No key contains <code>position_embeddings</code>.</td>
+        <td>Clone-before-crop, <code>torch.equal</code>, and the two state-dict asserts.</td>
+        <td class="ok">Covered</td>
+      </tr>
+      <tr>
+        <td><code>wte.weight</code> stays the same object as <code>lm_head.weight</code>.</td>
+        <td>Identity check before the crop and again after it. Matches the tie at line 410, which the crop does not touch.</td>
+        <td class="ok">Covered</td>
+      </tr>
+      <tr>
+        <td><code>wpe(tensor([new]))</code> raises <code>IndexError</code>.</td>
+        <td><code>pytest.raises(IndexError, match="index out of range")</code> on index 3. Checked on torch 2.15.0: after the weight is replaced with 3 rows, <code>num_embeddings</code> stays 8 and index 3 raises <code>IndexError: index out of range in self</code>.</td>
+        <td class="ok">Covered</td>
+      </tr>
+      <tr>
+        <td>Forward of shape <code>(batch, new)</code> returns finite logits. Forward of <code>(batch, new + 1)</code> raises <code>AssertionError</code>.</td>
+        <td>Training forward <code>(2, 3)</code> expects logits <code>(2, 3, 32)</code> and a finite loss. Length 4 expects <code>AssertionError</code> from the assert at line 484.</td>
+        <td class="ok">Covered</td>
+      </tr>
+      <tr>
+        <td>Each existing <code>attn.bias</code> becomes <code>bias[:, :, :new, :new]</code> with the same top-left values.</td>
+        <td>Both blocks. A ramp of 64 values, not a triangular mask, so a rebuilt tril fails <code>torch.equal</code>. <code>zip(..., strict=True)</code> rejects a dropped block.</td>
+        <td class="ok">Covered</td>
+      </tr>
+      <tr>
+        <td>Torch 2.15 takes the flash path, so a new <code>AttentionHead</code> has no <code>bias</code>. The test must register one.</td>
+        <td><code>scaled_dot_product_attention</code> is present. The test's <code>else</code> branch registers the ramp. Step 3 does not edit the <code>hasattr</code> loop.</td>
+        <td class="ok">Covered</td>
+      </tr>
+      <tr>
+        <td>Tiny config is <code>block_size=8, vocab_size=32, n_layer=2, n_head=1, n_embd=8, dropout=0.0, bias=False</code>.</td>
+        <td><code>tiny_gpt()</code> passes those fields. <code>8 % 1 == 0</code> satisfies the head-divisibility assert.</td>
+        <td class="ok">Covered</td>
+      </tr>
+      <tr>
+        <td>Do not change GELU, <code>_orig_mod</code> stripping, the loader, root <code>train.py</code>, the file-level mypy disable, or rebuild <code>wpe</code> as a new <code>Embedding</code>. No download.</td>
+        <td>Global constraints. Step 3 replaces two lookups and deletes the inline <code># type: ignore</code>. Files in the commit are <code>munchkin/model.py</code> and <code>tests/test_crop_block_size.py</code>.</td>
+        <td class="ok">Honored</td>
+      </tr>
+      <tr>
+        <td>CPU only. No corpus, no training, no <code>from_pretrained</code>.</td>
+        <td>The test constructs <code>GPT(GPTConfig(...))</code> and never calls the loader.</td>
+        <td class="ok">Honored</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Correctness</h2>
+  <p>The steps match the method an implementer will edit. The red command is the shrink test with coverage overrides stripped, so <code>--cov-fail-under=80</code> does not turn a deliberate failure into a coverage failure. The full suite command leaves that gate on.</p>
+  <table>
+    <thead>
+      <tr><th>Claim in the plan</th><th>What the code and this torch do</th><th></th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Step 2 fails with <code>AttributeError</code> matching <code>position_embeddings</code>.</td>
+        <td>The only two <code>position_embeddings</code> expressions in the repo are the lookup and the slice in <code>crop_block_size</code>. The test reaches that line: construction, the weight tie, and <code>register_buffer</code> all succeed on the flash path.</td>
+        <td class="ok">Holds</td>
+      </tr>
+      <tr>
+        <td>A config-only edit still fails.</td>
+        <td>Forward of length 3 only indexes positions 0, 1, and 2, which exist in an uncropped table. The plan also asserts <code>weight.shape == (3, 8)</code> and <code>IndexError</code> on index 3. Both fail if the table stays 8 rows.</td>
+        <td class="ok">Holds</td>
+      </tr>
+      <tr>
+        <td>A new embedding with the right shape still fails.</td>
+        <td><code>torch.equal(weight, prefix[:3])</code> requires the original rows. The spec forbids building a new <code>nn.Embedding</code>. Replacing the module would also drop the kept values.</td>
+        <td class="ok">Holds</td>
+      </tr>
+      <tr>
+        <td>There are exactly two lookups to change.</td>
+        <td>Step 3 replaces both <code>position_embeddings</code> expressions and shows the full function body, including the untouched mask loop.</td>
+        <td class="ok">Holds</td>
+      </tr>
+      <tr>
+        <td>The longer-context test is not the red check.</td>
+        <td>The assert at line 530 runs before the bad attribute. Cropping to 9 raises <code>AssertionError</code> on the unfixed method. The plan says this in Review Focus and again in Step 2.</td>
+        <td class="ok">Holds</td>
+      </tr>
+      <tr>
+        <td>Deleting the inline <code># type: ignore</code> is safe.</td>
+        <td>Line 13 already disables mypy <code>operator</code> and <code>union-attr</code> for the file. The plan does not remove that line. Mypy stays off the required gate, matching <code>AGENTS.md</code>.</td>
+        <td class="ok">Holds</td>
+      </tr>
+      <tr>
+        <td>Mask slice keeps values.</td>
+        <td>Assigning <code>bias[:, :, :3, :3]</code> back onto a registered buffer yields shape <code>(1, 1, 3, 3)</code> and compares equal to the source slice. Checked with a 64-value ramp on torch 2.15.0.</td>
+        <td class="ok">Holds</td>
+      </tr>
+      <tr>
+        <td>Commands match this repo.</td>
+        <td><code>.venv/bin/pytest</code>, <code>.venv/bin/ruff format</code>, line length 88, <code>graphify update .</code>, and a scoped <code>git add</code>. <code>pyproject.toml</code> sets <code>addopts</code> to the coverage gate, which <code>--override-ini='addopts='</code> clears for the red run.</td>
+        <td class="ok">Holds</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Notes that do not block</h2>
+  <div class="card note">
+    <h3>Equal length is the shrink path</h3>
+    <p>The spec allows <code>new == old</code>. The plan never calls <code>crop_block_size(8)</code> on the 8-row model. An implementer who writes the slice in Step 3 covers that case with the same lines. A separate call would only guard a future edit that special-cases equality.</p>
+  </div>
+  <div class="card note">
+    <h3>The shrink test crops a model that has a mask</h3>
+    <p>Production crops on torch 2.15 have no <code>attn.bias</code>. The test registers a buffer first, so it does not also crop a bias-free model. Step 3 tells the implementer to leave the <code>hasattr</code> loop in place. A later change that always reads <code>bias</code> would pass this test and fail a flash crop. That is outside this task's edit.</p>
+  </div>
+
+  <h2>The plan</h2>
+  <p><strong>Goal.</strong> Make <code>GPT.crop_block_size</code> shorten <code>transformer.wpe</code> instead of looking up <code>position_embeddings</code>.</p>
+  <p><strong>Files.</strong> Create <span class="path">tests/test_crop_block_size.py</span>. Modify the two lookups in <span class="path">munchkin/model.py</span>. Commit only those two files.</p>
+  <ol class="steps">
+    <li><strong>Write the failing tests.</strong> <code>tiny_gpt()</code> builds a two-block CPU model. The shrink test clones <code>wpe</code>, checks the token-embedding tie, registers an 8×8 ramp on each attention module that lacks <code>bias</code>, crops to 3, and checks the prefix, the state dict, index 3, a length-3 forward, a length-4 rejection, and both masks. The second test crops to 9 and checks that nothing changed.</li>
+    <li><strong>Run the shrink test.</strong> <code>.venv/bin/pytest tests/test_crop_block_size.py::test_crop_block_size_keeps_wpe_prefix_and_mask -v --override-ini='addopts='</code>. Expected: <code>AttributeError</code> matching <code>position_embeddings</code>.</li>
+    <li><strong>Point the crop at <code>wpe</code>.</strong> Keep the assert, the config write, and the mask loop. Delete the inline type ignore.</li>
+    <li><strong>Re-run.</strong> Both new tests pass without the coverage gate. <code>.venv/bin/pytest -q</code> passes at or above 80%. <code>graphify update .</code> exits 0. Do not stage <span class="path">graphify-out/</span>.</li>
+    <li><strong>Format and commit.</strong> <code>.venv/bin/ruff format</code> on the two files, then commit <code>fix: crop position embeddings on transformer.wpe</code>.</li>
+  </ol>
+
+  <h3>Replacement body</h3>
+  <pre>assert block_size &lt;= self.config.block_size
+self.config.block_size = block_size
+self.transformer.wpe.weight = nn.Parameter(
+    self.transformer.wpe.weight[:block_size]
+)
+for block in self.transformer.h:
+    if hasattr(block.attn, "bias"):
+        block.attn.bias = block.attn.bias[:, :, :block_size, :block_size]</pre>
+
+  <h2>Sources read for this review</h2>
+  <ul>
+    <li><span class="path">munchkin/model.py</span> lines 380–412, 122–135, 483–497, 521–537, 603–606</li>
+    <li><span class="path">train.py</span> lines 242–247</li>
+    <li><span class="path">pyproject.toml</span> pytest <code>addopts</code> and ruff line length 88</li>
+    <li><span class="path">AGENTS.md</span> required check, coverage floor, graphify update</li>
+    <li>Torch 2.15.0 on this machine: flash attention is present; a cropped <code>Embedding</code> weight raises <code>IndexError</code> at the new row count; a sliced <code>bias</code> buffer keeps its values</li>
+  </ul>
+</main>
+</body>
+</html>

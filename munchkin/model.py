@@ -48,6 +48,9 @@ class GPTConfig:
     #: more like what GPT-2 does, but it is less memory efficient.  Setting to ``False``
     #: is an optimization that is a bit better and faster for training.
     bias: bool = True
+    #: GELU approximation. ``"none"`` is the erf GELU used for scratch training.
+    #: ``"tanh"`` is the approximation GPT-2 was trained with.
+    gelu_approximate: str = "none"
 
 
 class LayerNorm(nn.Module):
@@ -215,8 +218,8 @@ class MLP(nn.Module):
         super().__init__()
         #: The first linear layer of the perceptron
         self.c_fc = nn.Linear(config.n_embd, 4 * config.n_embd, bias=config.bias)
-        #: Our activation function: GELU
-        self.gelu = nn.GELU()
+        #: GELU. The approximation comes from ``config.gelu_approximate``.
+        self.gelu = nn.GELU(approximate=config.gelu_approximate)
         #: The second linear layer of the perceptron
         self.c_proj = nn.Linear(4 * config.n_embd, config.n_embd, bias=config.bias)
         #: Dropout for the output of the MLP
@@ -291,17 +294,19 @@ class GPT(nn.Module):
             dropout=dropout,
             bias=checkpoint['model_args']['bias'],
             vocab_size=checkpoint['model_args']['vocab_size'],
+            gelu_approximate=checkpoint['model_args'].get('gelu_approximate', 'none'),
         )
         pprint_dict(asdict(config), title="Model configuration", align=30)
 
         model = cls(config)
-        state_dict = checkpoint["model"]
-        # fix the keys of the state dictionary :( honestly no idea how
-        # checkpoints sometimes get this prefix, have to debug more
+        # Compiled checkpoints prefix keys with ``_orig_mod.``. Copy into a new
+        # dict so the caller's checkpoint is left unchanged.
         unwanted_prefix = "_orig_mod."
-        for k in state_dict:
-            if k.startswith(unwanted_prefix):
-                state_dict[k[len(unwanted_prefix):]] = state_dict.pop(k)
+        state_dict = {}
+        for key, value in checkpoint["model"].items():
+            if key.startswith(unwanted_prefix):
+                key = key[len(unwanted_prefix):]
+            state_dict[key] = value
         click.secho("Loading state dict ... ", fg='green', nl=False)
         model.load_state_dict(state_dict)
         click.secho("Done", fg='cyan')
@@ -322,6 +327,7 @@ class GPT(nn.Module):
             'vocab_size': 50257,  # always 50257 for GPT model checkpoints
             'block_size': 1024,   # always 1024 for GPT model checkpoints
             'bias': True,         # always True for GPT model checkpoints
+            'gelu_approximate': 'tanh',  # GPT-2 was trained with tanh GELU
         }
         config_args.update(cls.PRETRAINED_MODEL_ARGS[model_type])
         click.secho(

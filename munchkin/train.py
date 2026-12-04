@@ -61,7 +61,7 @@ class OptimizerFactory:
             ),
             **extra_args
         )
-        if checkpoint is not None:
+        if checkpoint is not None and settings.init_from == "resume":
             optimizer.load_state_dict(checkpoint["optimizer"])
         pprint_dict(
             {

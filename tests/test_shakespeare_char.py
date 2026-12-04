@@ -112,9 +112,7 @@ def test_tokenize_writes_bins_outside_shipped_corpus(tmp_path, monkeypatch):
         val_size=0.25,
         dataset_dtype="uint16",
     )
-    ShakespeareCharDatasetLoader.encoder = CharTokenizer()
     ShakespeareCharDatasetLoader(settings).tokenize()
-    ShakespeareCharDatasetLoader.encoder = CharTokenizer()
     meta = pickle.loads((tmp_path / "meta.pkl").read_bytes())
     assert meta["vocab_size"] == 4
     assert (tmp_path / "train.bin").stat().st_size > 0
