@@ -492,6 +492,9 @@ class Dataset:
             A tuple of two tensors, each of shape ``(batch_size, block_size)``:
             the input sequence and the next word after each input sequence.
 
+        Raises:
+            ValueError: the split has no full window at ``settings.block_size``
+
         """
         if split not in self.batches:
             self.batches[split] = self.chunk(split, settings.block_size)
@@ -500,6 +503,11 @@ class Dataset:
             self.index[split] = 0
         order = self.batch_order[split]
         n = len(order)
+        if n == 0:
+            raise ValueError(
+                f"no full windows for split {split!r} "
+                f"at block_size {settings.block_size}"
+            )
         cursor = self.index[split]
         keys = [order[(cursor + i) % n] for i in range(settings.batch_size)]
         # This is the input sequence for each batch element

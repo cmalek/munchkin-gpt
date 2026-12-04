@@ -331,3 +331,11 @@ def test_get_batch_repeats_when_batch_exceeds_windows(monkeypatch):
     wide = batch_settings(12, 4)
     inputs, _ = five.get_batch("train", wide)
     assert [int(row[0]) // 4 for row in inputs] == ([4, 3, 2, 1, 0] * 2 + [4, 3])
+
+
+def test_get_batch_empty_split_raises(monkeypatch):
+    monkeypatch.setattr(data_random, "shuffle", _reverse)
+    dataset = windows_dataset(0, 4)
+    settings = batch_settings(2, 4)
+    with pytest.raises(ValueError, match="no full windows for split 'train'"):
+        dataset.get_batch("train", settings)
