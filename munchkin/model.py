@@ -534,8 +534,8 @@ class GPT(nn.Module):
         """
         assert block_size <= self.config.block_size
         self.config.block_size = block_size
-        self.transformer.position_embeddings.weight = nn.Parameter(
-            self.transformer.position_embeddings.weight[:block_size]  # type: ignore
+        self.transformer.wpe.weight = nn.Parameter(
+            self.transformer.wpe.weight[:block_size]
         )
         for block in self.transformer.h:
             if hasattr(block.attn, "bias"):
