@@ -1,6 +1,208 @@
+[project]
+name = "munchkin-gpt"
+version = "0.1.0"
+authors = [
+    {name = "Caltech IMSS ADS", email = "imss-ads-staff@caltech.edu"},
+    {name = "Andrej Karpathy"},
+]
+requires-python = ">=3.10"
+description = "A small, fast, cheap, and simple GPT model implementation"
+readme = "README.md"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+dependencies = [
+    "pydantic>=2",
+    "pydantic-settings",
+    "click>=8",
+    "torch",
+    "numpy",
+    "datasets",
+    "tiktoken",
+    "wandb",
+    "tqdm",
+    "transformers",
+    "requests",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.11.11",
+    "mypy>=1.15.0",
+]
+test = [
+    "pytest>=7.4.0",
+    "pytest-cov>=4.1.0",
+]
+
+[project.urls]
+Documentation = "https://munchkin-gpt.readthedocs.io/en/latest/"
+Source = "https://github.com/caltechads/munchkin-gpt"
+Issues = "https://github.com/caltechads/munchkin-gpt/issues"
+
+[project.scripts]
+munchkin = "munchkin.main:main"
+
 [build-system]
 requires = [
-    "setuptools >= 48",
-    "wheel >= 0.29.0",
+    "setuptools>=48",
+    "wheel>=0.48.0",
 ]
 build-backend = "setuptools.build_meta"
+
+[tool.uv]
+default-groups = ["dev", "test"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["munchkin*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--cov=munchkin --cov-report=term-missing --cov-fail-under=80"
+
+[tool.mypy]
+plugins = ["pydantic.mypy"]
+exclude = "^build"
+
+[[tool.mypy.overrides]]
+module = [
+    "datasets.*",
+    "transformers.*",
+    "tqdm.*",
+    "requests.*",
+    "tiktoken.*",
+    "wandb.*",
+]
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 88
+indent-width = 4
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "ANN",
+    "COM",
+    "C90",
+    "DJ",
+    "EXE",
+    "T10",
+    "TID",
+    "CPY001",
+    "D100",
+    "D101",
+    "D102",
+    "D103",
+    "D104",
+    "D105",
+    "D106",
+    "D107",
+    "D200",
+    "D203",
+    "D205",
+    "D212",
+    "D400",
+    "D401",
+    "D415",
+    "E402",
+    "S603",
+    "S607",
+    "TRY003",
+    "T201",
+    "TD002",
+    "TD003",
+    "FIX002",
+    "SIM102",
+    "UP006",
+    "FBT001",
+    "FBT002",
+    "N818",
+    "FA100",
+    "UP035",
+    "S101",
+    "N802",
+    "N815",
+    "PLC0415",
+    "PLR0917",
+    # Carried over from setup.cfg flake8 / pylint disables.
+    "E221",
+    "E241",
+    "E265",
+    "E266",
+    "E401",
+    "E731",
+    "W605",
+    "SLF001",
+    "ARG002",
+    "A001",
+    "A002",
+    # ponytail: select ALL, ignore codes this tree already trips.
+    # Drop a code when you want that cleanup.
+    "ARG001",
+    "ARG005",
+    "B007",
+    "B018",
+    "C408",
+    "C414",
+    "C416",
+    "D403",
+    "D404",
+    "D412",
+    "D413",
+    "D417",
+    "EM101",
+    "EM102",
+    "ERA001",
+    "I001",
+    "INP001",
+    "N803",
+    "N806",
+    "N812",
+    "N817",
+    "PGH003",
+    "PLC1802",
+    "PLR0402",
+    "PLR0913",
+    "PLR2004",
+    "PLR2044",
+    "PLW1508",
+    "PTH103",
+    "PTH110",
+    "PTH118",
+    "PTH123",
+    "RET504",
+    "RET505",
+    "RUF012",
+    "RUF059",
+    "S102",
+    "S301",
+    "SIM115",
+    "SIM118",
+    "TC006",
+    "UP015",
+    "UP045",
+]
+fixable = ["ALL"]
+unfixable = []
+dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+docstring-code-format = false
+docstring-code-line-length = "dynamic"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D", "PLR2004", "E501"]

@@ -74,9 +74,6 @@ target/
 # Jupyter Notebook
 .ipynb_checkpoints
 
-# pyenv
-.python-version
-
 # celery beat schedule file
 celerybeat-schedule
 
@@ -106,7 +103,6 @@ venv.bak/
 .mypy_cache/
 
 # Development artifacts
-.python-version
 .DS_Store
 /*.sql
 config.codekit3
@@ -140,3 +136,6 @@ models/*
 # data files
 etc/dataset/*/train.bin
 etc/dataset/*/val.bin
+
+# generated knowledge graph
+graphify-out/

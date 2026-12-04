@@ -10,9 +10,11 @@ $ torchrun --standalone --nproc_per_node=4 train.py
 
 To run with DDP on 4 gpus across 2 nodes, example:
 - Run on the first (master) node with example IP 123.456.123.456:
-$ torchrun --nproc_per_node=8 --nnodes=2 --node_rank=0 --master_addr=123.456.123.456 --master_port=1234 train.py
+$ torchrun --nproc_per_node=8 --nnodes=2 --node_rank=0 \
+    --master_addr=123.456.123.456 --master_port=1234 train.py
 - Run on the worker node:
-$ torchrun --nproc_per_node=8 --nnodes=2 --node_rank=1 --master_addr=123.456.123.456 --master_port=1234 train.py
+$ torchrun --nproc_per_node=8 --nnodes=2 --node_rank=1 \
+    --master_addr=123.456.123.456 --master_port=1234 train.py
 (If your cluster does not have Infiniband interconnect prepend NCCL_IB_DISABLE=1)
 """
 
@@ -65,7 +67,9 @@ grad_clip: float = 1.0  # clip gradients at this value, or disable if == 0.0
 decay_lr: bool = True  # whether to decay the learning rate
 warmup_iters: int = 2000  # how many steps to warm up for
 lr_decay_iters: int = 600000  # should be ~= max_iters per Chinchilla
-min_lr: float = 6e-5  # minimum learning rate, should be ~= learning_rate/10 per Chinchilla
+min_lr: float = (
+    6e-5  # minimum learning rate, should be ~= learning_rate/10 per Chinchilla
+)
 # DDP settings
 backend: str = "nccl"  # 'nccl', 'gloo', etc.
 # system
@@ -89,7 +93,9 @@ config = {k: globals()[k] for k in config_keys}  # will be useful for logging
 # -----------------------------------------------------------------------------
 
 # various inits, derived attributes, I/O setup
-ddp = int(os.environ.get("RANK", -1)) != -1  # is this a ddp (distributed data parallel) run?
+ddp = (
+    int(os.environ.get("RANK", -1)) != -1
+)  # is this a ddp (distributed data parallel) run?
 if ddp:
     init_process_group(backend=backend)
     ddp_rank = int(os.environ["RANK"])
@@ -148,18 +154,19 @@ def get_batch(split):
     data = train_data if split == "train" else val_data
     ix = torch.randint(len(data) - block_size, (batch_size,))
     x = torch.stack(
-        [torch.from_numpy((data[i:i + block_size]).astype(np.int64)) for i in ix]
+        [torch.from_numpy((data[i : i + block_size]).astype(np.int64)) for i in ix]
     )
     y = torch.stack(
         [
-            torch.from_numpy((data[i + 1:i + 1 + block_size]).astype(np.int64))
+            torch.from_numpy((data[i + 1 : i + 1 + block_size]).astype(np.int64))
             for i in ix
         ]
     )
     if device_type == "cuda":
-        # pin arrays x,y, which allows us to move them to GPU asynchronously (non_blocking=True)
-        x, y = x.pin_memory().to(device, non_blocking=True), y.pin_memory().to(
-            device, non_blocking=True
+        # pin x, y so the GPU copy can be asynchronous (non_blocking=True)
+        x, y = (
+            x.pin_memory().to(device, non_blocking=True),
+            y.pin_memory().to(device, non_blocking=True),
         )
     else:
         x, y = x.to(device), y.to(device)
@@ -195,7 +202,8 @@ if init_from == "scratch":
     # determine the vocab size we'll use for from-scratch training
     if meta_vocab_size is None:
         print(
-            "defaulting to vocab_size of GPT-2 to 50304 (50257 rounded up for efficiency)"
+            "defaulting to vocab_size of GPT-2 to 50304 "
+            "(50257 rounded up for efficiency)"
         )
     model_args["vocab_size"] = meta_vocab_size if meta_vocab_size is not None else 50304
     gptconf = GPTConfig(**model_args)
@@ -234,9 +242,9 @@ elif init_from.startswith("gpt2"):
 # crop down the model block size if desired, using model surgery
 if block_size < model.config.block_size:
     model.crop_block_size(block_size)
-    model_args[
-        "block_size"
-    ] = block_size  # so that the checkpoint will have the right value
+    model_args["block_size"] = (
+        block_size  # so that the checkpoint will have the right value
+    )
 model.to(device)
 
 # initialize a GradScaler. If enabled=False scaler is a no-op
@@ -315,7 +323,8 @@ while True:
     if iter_num % eval_interval == 0 and master_process:
         losses = estimate_loss()
         print(
-            f"step {iter_num}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f}"
+            f"step {iter_num}: train loss {losses['train']:.4f}, "
+            f"val loss {losses['val']:.4f}"
         )
         if wandb_log:
             wandb.log(
@@ -343,14 +352,14 @@ while True:
     if iter_num == 0 and eval_only:
         break
 
-    # forward backward update, with optional gradient accumulation to simulate larger batch size
+    # forward, backward, update. Optional grad accumulation fakes a larger batch.
     # and using the GradScaler if data type is float16
     for micro_step in range(gradient_accumulation_steps):
         if ddp:
             # in DDP training we only need to sync gradients at the last micro step.
             # the official way to do this is with model.no_sync() context manager, but
             # I really dislike that this bloats the code and forces us to repeat code
-            # looking at the source of that context manager, it just toggles this variable
+            # that context manager only toggles this variable
             model.require_backward_grad_sync = (
                 micro_step == gradient_accumulation_steps - 1
             )
@@ -359,7 +368,7 @@ while True:
             loss = (
                 loss / gradient_accumulation_steps
             )  # scale the loss to account for gradient accumulation
-        # immediately async prefetch next batch while model is doing the forward pass on the GPU
+        # prefetch the next batch while the model runs the forward pass
         X, Y = get_batch("train")
         # backward pass, with gradient scaling if training in fp16
         scaler.scale(loss).backward()
@@ -379,13 +388,14 @@ while True:
     t0 = t1
     if iter_num % log_interval == 0 and master_process:
         # get loss as float. note: this is a CPU-GPU sync point
-        # scale up to undo the division above, approximating the true total loss (exact would have been a sum)
+        # undo the micro-step division. This approximates the sum.
         lossf = loss.item() * gradient_accumulation_steps
         if local_iter_num >= 5:  # let the training loop settle a bit
             mfu = raw_model.estimate_mfu(batch_size * gradient_accumulation_steps, dt)
             running_mfu = mfu if running_mfu == -1.0 else 0.9 * running_mfu + 0.1 * mfu
         print(
-            f"iter {iter_num}: loss {lossf:.4f}, time {dt*1000:.2f}ms, mfu {running_mfu*100:.2f}%"
+            f"iter {iter_num}: loss {lossf:.4f}, time {dt * 1000:.2f}ms, "
+            f"mfu {running_mfu * 100:.2f}%"
         )
     iter_num += 1
     local_iter_num += 1
